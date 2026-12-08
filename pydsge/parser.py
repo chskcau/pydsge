@@ -916,36 +916,20 @@ class DSGE(Model):
                 raise SyntaxError("While parsing variable '%s': %s" % (v, ex))
 
         # ------------------------------------------------------------
-        # arbitrary lags/leads of exogenous shocks
+        # Reduce higher endogenous lags and leads to one-period shifts.
         subs_dict = {}
-        old_var = var_ordering[:]
-
-        for v in old_var:
-
-            # lags
-            for i in np.arange(2, abs(max_lag_endo[v]) + 1):
-                # for lag l need to add l-1 variable
-                var_l = Variable(v.name + "_LAG" + str(i - 1))
-
-                if i == 2:
-                    # var_l_1 = Variable(v.name, date=-1)
-                    var_l_1 = v(-1)
-                else:
-                    var_l_1 = Variable(v.name + "_LAG" + str(i - 2), date=-1)
-
-                subs_dict[Variable(v.name, date=-i)] = var_l(-1)
-                var_ordering.append(var_l)
-                equations.append(Equation(var_l, var_l_1))
-
-            # leads
-            for i in np.arange(2, abs(max_lead_endo[v]) + 1):
-                var_l = Variable(v.name + "_LEAD" + str(i - 1))
-
-                var_l_1 = v(+1)
-
-                subs_dict[Variable(v.name, date=+i)] = var_l(+1)
-                var_ordering.append(var_l)
-                equations.append(Equation(var_l, var_l_1))
+        for v in var_ordering[:]:
+            for shift, suffix, horizon in (
+                (-1, "LAG", -max_lag_endo[v]),
+                (1, "LEAD", max_lead_endo[v]),
+            ):
+                previous = v
+                for order in range(1, horizon):
+                    auxiliary = Variable(f"{v.name}_{suffix}{order}")
+                    equations.append(Equation(auxiliary, previous(shift)))
+                    var_ordering.append(auxiliary)
+                    subs_dict[v(shift * (order + 1))] = auxiliary(shift)
+                    previous = auxiliary
 
         equations = [eq.subs(subs_dict) for eq in equations]
 

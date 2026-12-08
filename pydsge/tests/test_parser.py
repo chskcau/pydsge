@@ -91,6 +91,42 @@ def gaussian_source():
     return filename.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(("lead", "lag"), [(2, 3), (3, 2), (4, 5), (10, 12)])
+def test_higher_leads_and_lags_match_ar1_path(gaussian_source, lead, lag):
+    source = gaussian_source.replace(
+        "rho_x*x(-1)", f"rho_x*x(-1) + z(+{lead}) + 0.5*z(-{lag})"
+    )
+    mod = DSGE.parse(source, "")
+    mod.set_par("calib", l_max=3, k_max=6, parallel=False, verbose=False)
+    indices = [list(mod.vv).index(name) for name in ("x", "z", "r")]
+    rho_x, rho_z, floor = (mod["calibration"][p] for p in ("rho_x", "rho_z", "x_bar"))
+
+    for impulse in (1.0, -10.0):  # Free throughout, or binding in the first period.
+        state = np.zeros(mod.dimx)
+        expected_x = 0.0
+        z_path = impulse * rho_z ** np.arange(lag + 3)
+        for t, z in enumerate(z_path):
+            shocks = np.array([0.0, impulse if t == 0 else 0.0])
+            state, regime, flag = mod.t_func(state, shocks, return_k=True)
+
+            # E_t[z(t+lead)] = rho_z**lead * z(t). Before the impulse z was zero.
+            z_lagged = z_path[t - lag] if t >= lag else 0.0
+            r = max(z, floor)
+            expected_x = rho_x * expected_x + rho_z**lead * z + 0.5 * z_lagged + (r - z)
+            assert flag == 0
+            assert regime == (0, int(z < floor))
+            np.testing.assert_allclose(state[indices], [expected_x, z, r], rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize(("date", "kind"), [(-7, "LAG"), (7, "LEAD")])
+def test_auxiliaries_only_in_direction_used(gaussian_source, date, kind):
+    source = gaussian_source.replace("+ r - z", f"+ r({date:+d}) - z")
+    mod = DSGE.parse(source, "")
+    assert {v.name for v in mod.variables if v.name.startswith("r_")} == {
+        f"r_{kind}{i}" for i in range(1, abs(date))
+    }
+
+
 @pytest.mark.parametrize("section", ["covariances_sqrt", "covariances"])
 def test_shock_scale_section(gaussian_source, section, recwarn):
     source = gaussian_source.replace("covariances_sqrt:", f"{section}:")
