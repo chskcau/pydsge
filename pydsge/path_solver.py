@@ -3,7 +3,8 @@
 import numpy as np
 from numba import njit
 from scipy.linalg.lapack import dgbtrf, dgbtrs
-from scipy.sparse.csgraph import maximum_bipartite_matching
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import maximum_flow
 from scipy.sparse.linalg import splu
 
 DEFAULT_REGIME_PATH_SOLVER = "band-lu"
@@ -20,6 +21,25 @@ def resolve_regime_path_solver(value, metadata):
     if not isinstance(value, str) or value not in REGIME_PATH_SOLVERS:
         raise ValueError(f"regime_path_solver must be one of {', '.join(REGIME_PATH_SOLVERS)}.")
     return value
+
+
+def _match_equations(coo):
+    """Return one distinct nonzero column per row, or None if no full matching exists."""
+    n = coo.shape[0]
+    nodes = np.arange(n)
+    source, sink = 2 * n, 2 * n + 1
+    # Unit capacities on source -> equation -> unknown -> sink. Direct bipartite
+    # matching in SciPy 1.18.1 revisits dead ends on long paths (scipy/scipy#26147).
+    starts = np.concatenate((np.full(n, source), coo.row, n + nodes))
+    ends = np.concatenate((nodes, n + coo.col, np.full(n, sink)))
+    graph = csr_matrix((np.ones(starts.size, dtype=np.int32), (starts, ends)),
+                       shape=(sink + 1, sink + 1))
+    flow = maximum_flow(graph, source, sink)
+    if flow.flow_value != n:
+        return None
+    pairs = flow.flow[:n, n:2 * n].tocsr()
+    pairs.eliminate_zeros()  # Each row now contains exactly one unit of flow.
+    return pairs.indices
 
 
 @njit(cache=True, nogil=True)
@@ -74,8 +94,8 @@ def _band_solution(system, rhs, tolerance, byte_limit):
     # Match each equation to an unknown. A nonzero A[i,k] carries influence
     # from k to matched[i]. The unreachable block is homogeneous and, since
     # A is nonsingular, has only the zero solution.
-    matched = maximum_bipartite_matching(system.tocsr(), perm_type="column")
-    if np.any(matched < 0):
+    matched = _match_equations(coo)
+    if matched is None:
         return None
     zeros = _structural_zeros(system.indptr, system.indices, matched, rhs)
     solution = solve(rhs)

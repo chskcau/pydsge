@@ -1,10 +1,54 @@
 """Numerical checks for the Float64 conditional path solvers."""
 
+from multiprocessing import get_context
+from pathlib import Path
+
 import numpy as np
 import pytest
 from scipy.sparse import csc_matrix
+from scipy.sparse.linalg import splu
+from threadpoolctl import threadpool_limits
 
 from pydsge import path_solver
+
+
+def _check_sticky_candidate_path():
+    with np.load(Path(__file__).parent / "resources/sticky_walker8_candidate10.npz") as case:
+        system = csc_matrix((case["data"], case["indices"], case["indptr"]))
+        # These three original right-hand sides are well resolved in Float64.
+        rhs = case["rhs"][:, :3]
+    rows = np.arange(system.shape[0])
+    matched = path_solver._match_equations(system.tocoo())
+    assert matched is not None
+    np.testing.assert_array_equal(np.sort(matched), rows)
+    assert np.all(np.asarray(system[rows, matched]) != 0)
+    with threadpool_limits(limits=1, user_api="blas"):
+        actual = path_solver.solve_path_system(system, rhs, 51, "band")
+        expected = splu(system).solve(rhs)
+    assert actual is not None
+    np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-12)
+
+
+def test_band_solver_handles_sticky_walker8_candidate10():
+    """1967Q2, third filter member, (L=0, K=54), proposal 8e25eea549a2."""
+    # The original job timed out inside the native matching call. Isolate it so
+    # that the test can fail even if that call holds the GIL indefinitely.
+    worker = get_context("spawn").Process(target=_check_sticky_candidate_path)
+    worker.start()
+    try:
+        worker.join(timeout=90)
+        assert not worker.is_alive(), "Band solver stalled on sticky walker 8, candidate 10"
+        assert worker.exitcode == 0
+    finally:
+        if worker.is_alive():
+            worker.kill()
+            worker.join()
+        worker.close()
+
+
+def test_equations_competing_for_the_same_unknown_have_no_full_matching():
+    system = csc_matrix([[1., 0., 0.], [-2., 0., 0.], [0., 1., 1.]])
+    assert path_solver._match_equations(system.tocoo()) is None
 
 
 def test_band_solver_preserves_support_beyond_64_right_hand_sides():
