@@ -42,6 +42,11 @@ def test_dict_model_cache_distinguishes_precision():
     assert gen_sys_from_dict(data, **options, regime_fallback_decimal_digits=200) is default
     assert gen_sys_from_dict(data, **options, regime_fallback_decimal_digits=None) is disabled
     assert disabled.regime_paths.regime_fallback_decimal_digits is None
+    band = gen_sys_from_dict(data, **options, regime_path_solver="band")
+    assert band is not default and band.regime_paths.regime_path_solver == "band"
+    assert gen_sys_from_dict(data, **options, regime_path_solver="band") is band
+    with pytest.raises(ValueError, match="regime_path_solver"):
+        gen_sys_from_dict(data, **options, regime_path_solver="unknown")
 
 
 def nk_likelihood(k_max, proposal=NK_PROPOSAL):

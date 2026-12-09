@@ -16,6 +16,7 @@ from sys import platform
 from copy import deepcopy
 from .clsmethods import Model
 from .exceptions import InvalidProposalError
+from .path_solver import DEFAULT_REGIME_PATH_SOLVER
 from .symbols import Variable, Equation, Shock, Parameter, TSymbol
 from .utils import _dumper
 from sympy.matrices import Matrix, zeros
@@ -598,8 +599,7 @@ class DSGE(Model):
 
             pmodel = cls.parse(mtxt, func_file, verbose=verbose, debug=debug)
 
-            pmodel.fdict = {}
-            pmodel.fdict["yaml_raw"] = mtxt
+            pmodel.fdict = {"yaml_raw": mtxt, "regime_path_solver": DEFAULT_REGIME_PATH_SOLVER}
 
             if ftxt is not None:
                 pmodel.fdict["ffile_raw"] = ftxt
@@ -643,6 +643,7 @@ class DSGE(Model):
             force_parse = True
 
         fdict = dict(np.load(npzfile, allow_pickle=True))
+        fdict.setdefault("regime_path_solver", "lu")  # Archives made before the band solver.
 
         mtxt = str(fdict["yaml_raw"])
         ftxt = str(fdict.get("ffile_raw"))

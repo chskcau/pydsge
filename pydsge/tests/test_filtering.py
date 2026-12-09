@@ -307,20 +307,21 @@ def test_estimation_keeps_solver_and_filter_precision_separate(monkeypatch):
 
     monkeypatch.setattr(filtering, "TEnKF", build_filter)
     model.prep_estim(N=16, seed=0, ncores=0, dry_run=False, verbose=False,
-                     R=np.eye(2), regime_fallback_decimal_digits=90,
+                     R=np.eye(2), regime_fallback_decimal_digits=90, regime_path_solver="lu-band",
                      fallback_decimal_digits=120)
     assert filter_digits == [120]
     assert model.regime_paths.regime_fallback_decimal_digits == 90
     # Rebuilding the model for another calculation must not reconfigure this likelihood.
-    model.gen_sys(regime_fallback_decimal_digits=None, verbose=False)
+    model.gen_sys(regime_fallback_decimal_digits=None, regime_path_solver="lu", verbose=False)
     assert np.isfinite(model.lprob(np.array([0.6, 0.4])))
     assert model.regime_paths.regime_fallback_decimal_digits == 90
+    assert model.regime_paths.regime_path_solver == "lu-band"
 
 
 @pytest.mark.parametrize("digits", [np.int64(77), None])
 def test_saved_model_inherits_solver_precision_on_rebuild(tmp_path, digits):
     model = _load_gaussian_model()
-    model.set_par("calib", l_max=2, k_max=3, regime_fallback_decimal_digits=digits)
+    model.set_par("calib", l_max=2, k_max=3, regime_fallback_decimal_digits=digits, regime_path_solver="band")
     filename = str(tmp_path / "precision.npz")
     model.save(filename, verbose=False)
     restored = DSGE.load(filename)
@@ -328,6 +329,19 @@ def test_saved_model_inherits_solver_precision_on_rebuild(tmp_path, digits):
     assert restored.regime_paths.regime_fallback_decimal_digits == digits
     restored.set_par("calib")
     assert restored.regime_paths.regime_fallback_decimal_digits == digits
+    assert restored.regime_paths.regime_path_solver == "band"
+
+
+@pytest.mark.parametrize(("legacy", "solver"), [(False, "band-lu"), (True, "lu")])
+def test_saved_model_without_a_compiled_path_solver(tmp_path, legacy, solver):
+    model = _load_gaussian_model()
+    if legacy:
+        del model.fdict["regime_path_solver"]
+    filename = str(tmp_path / "model.npz")
+    model.save(filename, verbose=False)
+    restored = DSGE.load(filename)
+    restored.set_par("calib", l_max=2, k_max=3)
+    assert restored.regime_paths.regime_path_solver == solver
 
 
 def test_disabled_filter_retry_is_a_distinct_rejection(ensemble_model, monkeypatch):

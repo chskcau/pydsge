@@ -66,9 +66,26 @@ violation makes the search continue in its original order. Use
 switching-date checks alone. Explicitly imposing a regime with ``set_k``
 still permits counterfactual paths.
 
-Both settings monitor the conditioning of the backward recursion. When the
-estimated condition number exceeds the inverse square root of machine
-epsilon, a candidate or a successor depending on it is recomputed on demand
+``regime_path_solver`` chooses how the Float64 check solves the original
+conditional path equations. The default ``"band-lu"`` tries LAPACK's pivoted
+band LU first, then sparse SuperLU if the band solve fails its componentwise
+residual test or cannot be factored. ``"lu-band"`` reverses the order.
+``"band"`` and ``"lu"`` each select a single method. Pass the setting to
+``gen_sys``, ``set_par``, ``gen_sys_from_dict`` or ``prep_estim``.
+Later calls inherit it. Saved models that predate the setting use ``"lu"``.
+
+The band solver uses the actual upper and lower bandwidths and factors the
+matrix once for all right-hand sides. It enforces zeros implied by the
+nonzero pattern of the assembled system and can reuse its factors for two
+residual corrections. In either combined mode, a band factor exceeding
+256 MiB is skipped to limit memory per worker.
+Explicit ``"band"`` also permits larger factors. All modes use the same
+residual tolerance, grid comparison, and subsequent high-precision safeguards.
+
+The solver monitors the conditioning of the backward recursion with either
+value of ``verify_regime_path``. When the estimated condition number exceeds
+the inverse square root of machine epsilon, a candidate or a successor
+depending on it is recomputed on demand
 from the original equations. The default precision is 200 significant decimal
 digits. Set ``regime_fallback_decimal_digits`` to a positive integer in
 ``gen_sys``, ``set_par`` or ``prep_estim`` to change it. Later calls on the

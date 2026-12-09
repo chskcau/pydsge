@@ -10,6 +10,7 @@ import scipy.linalg as sl
 import cloudpickle as cpickle
 from grgrlib import fast0, ouc, klein, speed_kills
 from .engine import preprocess
+from .path_solver import DEFAULT_REGIME_PATH_SOLVER, resolve_regime_path_solver
 from .regime_path import DEFAULT_REGIME_FALLBACK_DIGITS, RegimePaths, resolve_regime_fallback_digits
 from .exceptions import InvalidProposalError
 from .clsmethods import Model
@@ -20,17 +21,18 @@ aca = np.ascontiguousarray
 
 def gen_sys_from_dict(
     mdict, l_max=None, k_max=None, parallel=True, force_processing=False, verbose=True,
-    *, verify_regime_path=True, regime_fallback_decimal_digits=...
+    *, verify_regime_path=True, regime_fallback_decimal_digits=..., regime_path_solver=None
 ):
 
     global processed_mdicts
 
     digits = resolve_regime_fallback_digits(regime_fallback_decimal_digits, mdict)
+    solver = resolve_regime_path_solver(regime_path_solver, mdict)
     # add l/k max to dict
     mdict["l_max"] = l_max
     mdict["k_max"] = k_max
     mdict["verify_regime_path"] = verify_regime_path
-    mdict = dict(mdict, regime_fallback_decimal_digits=digits)
+    mdict = dict(mdict, regime_fallback_decimal_digits=digits, regime_path_solver=solver)
 
     # check if dict has already been processed. If so, load it
     if not force_processing and "processed_mdicts" in globals():
@@ -101,6 +103,7 @@ def gen_sys_from_dict(
         verbose,
         verify_regime_path,
         regime_fallback_decimal_digits=digits,
+        regime_path_solver=solver,
     )
 
     processed_mdicts[cpickle.dumps(mdict)] = res_sys
@@ -119,16 +122,19 @@ def gen_sys_from_yaml(
     *,
     verify_regime_path=None,
     regime_fallback_decimal_digits=...,
+    regime_path_solver=None,
     **args
 ):
     """Build the model for these parameters. By default endogenous regimes are
     checked throughout the finite grid. Set verify_regime_path=False for only
     the switching-date tests. regime_fallback_decimal_digits sets the precision
     of numerical recovery (initially 200). None disables recovery. Later calls
-    inherit the model's chosen settings.
+    inherit the model's chosen settings. regime_path_solver selects the Float64
+    methods in order: 'band-lu' (default), 'lu-band', 'band' or 'lu'.
     """
 
     digits = resolve_regime_fallback_digits(regime_fallback_decimal_digits, getattr(self, "fdict", {}))
+    solver = resolve_regime_path_solver(regime_path_solver, getattr(self, "fdict", {}))
     self.par = self.p0() if par is None else list(par)
     try:
         self.ppar = self.pcompile(self.par)  # parsed par
@@ -193,6 +199,7 @@ def gen_sys_from_yaml(
         verbose,
         verify_regime_path=verify_regime_path,
         regime_fallback_decimal_digits=digits,
+        regime_path_solver=solver,
         **args
     )
 
@@ -216,6 +223,7 @@ def gen_sys(
     verbose,
     verify_regime_path=None,
     *, regime_fallback_decimal_digits=DEFAULT_REGIME_FALLBACK_DIGITS,
+    regime_path_solver=DEFAULT_REGIME_PATH_SOLVER,
 ):
     """Generate system matrices expressed in the one-sided, first-order compressed dimensionality reduction given a set of parameters.
 
@@ -236,6 +244,8 @@ def gen_sys(
     regime_fallback_decimal_digits : int or None, optional
         Significant decimal digits for regime recovery (initially 200).
         None disables high-precision recomputation.
+    regime_path_solver : str, optional
+        Float64 conditional path solver order: 'band-lu', 'lu-band', 'band' or 'lu'.
     verbose : bool or int, optional
         Level of verbosity
     """
@@ -422,11 +432,13 @@ def gen_sys(
     # preprocess all system matrices until (l_max, k_max)
     suspect = preprocess(self, PU, MU, PR, MR, gg, fq1, fp1, fq0, parallel, verbose)
     self.regime_paths = RegimePaths(original_system, self.sys, self.ff, suspect,
-                                   regime_fallback_decimal_digits=regime_fallback_decimal_digits)
+                                   regime_fallback_decimal_digits=regime_fallback_decimal_digits,
+                                   regime_path_solver=regime_path_solver)
     self.regime_paths.restore_free_cells(self.precalc_mat)
     if not hasattr(self, "fdict"):
         self.fdict = {}
     self.fdict["regime_fallback_decimal_digits"] = regime_fallback_decimal_digits
+    self.fdict["regime_path_solver"] = self.regime_paths.regime_path_solver
     if verify_regime_path is not None or not hasattr(self, "verify_regime_path"):
         self.verify_regime_path = True if verify_regime_path is None else verify_regime_path
 

@@ -1,14 +1,31 @@
 """Path checks with known violations away from the five switching dates."""
 
 import pickle
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from pydsge import DSGE
 from pydsge.engine import _constraint_grid
 from pydsge.exceptions import UnresolvedRegimeError
 from pydsge.precision import collect_precision
 from pydsge.regime_path import RegimePaths
+
+
+def test_banded_regime_with_higher_leads_and_lags_matches_200_digits():
+    source = (Path(__file__).parent / "resources/linear_gaussian.yaml").read_text()
+    source = source.replace("rho_x*x(-1)", "rho_x*x(-1) + z(+4) + 0.5*z(-3)")
+    model = DSGE.parse(source, "")
+    model.set_par("calib", l_max=3, k_max=6, regime_path_solver="band")
+    paths = model.regime_paths
+    for pair in [(0, 1), (1, 3)]:
+        first, shadow = paths._solve_path(*pair)
+        ctx, rules = paths._precise_rules(*pair)
+        assert ctx.dps == 200
+        reference = paths._precise_path(*pair, length=len(paths.free))
+        np.testing.assert_allclose(first, np.asarray(rules[pair][0].tolist(), float), atol=1e-14, rtol=0)
+        np.testing.assert_allclose(shadow, np.asarray(reference.tolist(), float), atol=1e-14, rtol=0)
 
 
 def shift_model(**options):

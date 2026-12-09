@@ -4,10 +4,10 @@ import numpy as np
 from mpmath import mp
 from numba import njit
 from scipy.sparse import bsr_matrix
-from scipy.sparse.linalg import splu
 
 from .engine import find_lk, require_regime
 from .exceptions import UnresolvedRegimeError
+from .path_solver import DEFAULT_REGIME_PATH_SOLVER, resolve_regime_path_solver, solve_path_system
 from .precision import timed_regime_operation
 
 DEFAULT_REGIME_FALLBACK_DIGITS = 200
@@ -58,6 +58,7 @@ class RegimePaths:
 
     # Also supplies the original precision for older pickled solvers.
     regime_fallback_decimal_digits = DEFAULT_REGIME_FALLBACK_DIGITS
+    regime_path_solver = "lu"  # Earlier pickles used SuperLU.
 
     def __init__(
         self,
@@ -67,8 +68,10 @@ class RegimePaths:
         suspect,
         *,
         regime_fallback_decimal_digits=DEFAULT_REGIME_FALLBACK_DIGITS,
+        regime_path_solver=DEFAULT_REGIME_PATH_SOLVER,
     ):
         self.regime_fallback_decimal_digits = regime_fallback_decimal_digits
+        self.regime_path_solver = resolve_regime_path_solver(regime_path_solver, {})
         pu, mu, pr, mr, h = system
         # Indexed by whether the current date is free (t < L).
         self.system = ((pr, mr, h), (pu, mu, np.zeros_like(h)))
@@ -141,20 +144,8 @@ class RegimePaths:
         ).tocsc()
         system.eliminate_zeros()
         rhs = rhs.reshape(-1, d + 1)
-        try:
-            solution = splu(system).solve(rhs)
-        except RuntimeError as exc:
-            if "singular" in str(exc).lower():
-                return None
-            raise
-        with np.errstate(over="ignore", invalid="ignore"):
-            residual = abs(system @ solution - rhs)
-            scale = abs(system) @ abs(solution) + abs(rhs)
-        if not (
-            np.isfinite(scale).all()
-            and np.isfinite(residual).all()
-            and np.all(residual <= 32 * n * np.finfo(float).eps * scale)
-        ):
+        solution = solve_path_system(system, rhs, n, self.regime_path_solver)
+        if solution is None:
             return None
         solution = solution.reshape(periods, n, d + 1)
         rows = self.shadow @ solution
