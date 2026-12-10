@@ -7,7 +7,11 @@ from scipy.sparse import bsr_matrix
 
 from .engine import find_lk, require_regime
 from .exceptions import UnresolvedRegimeError
-from .path_solver import DEFAULT_REGIME_PATH_SOLVER, resolve_regime_path_solver, solve_path_system
+from .path_solver import (
+    DEFAULT_REGIME_PATH_SOLVER,
+    resolve_regime_path_solver,
+    solve_path_system,
+)
 from .precision import timed_regime_operation
 
 DEFAULT_REGIME_FALLBACK_DIGITS = 200
@@ -190,7 +194,14 @@ class RegimePaths:
             rhs = ctx.matrix(a.rows, d + 1)
             rhs[:, :d] = b[:, :d]
             rhs[:, d:] = h - a[:, d:] * successor[:, d:]
-            rule = lhs**-1 * rhs
+            # Solve all affine coefficients with one pivoted LU per new regime.
+            with ctx.extraprec(10):  # Same guard bits as mpmath's lu_solve.
+                lu, pivots = ctx.LU_decomp(lhs, overwrite=True)
+                columns = []
+                for col in range(rhs.cols):
+                    y = ctx.L_solve(lu, list(rhs.column(col)), pivots)
+                    columns.append(ctx.U_solve(lu, y))
+            rule = ctx.matrix(columns).T
             # An endpoint one or more dates ahead is the successor's endpoint
             # evaluated at this cell's next state. Reuse it across the grid.
             next_state = ctx.eye(d + 1)

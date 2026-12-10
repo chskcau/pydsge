@@ -2,6 +2,7 @@
 
 import pickle
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -11,6 +12,26 @@ from pydsge.engine import _constraint_grid
 from pydsge.exceptions import UnresolvedRegimeError
 from pydsge.precision import collect_precision
 from pydsge.regime_path import RegimePaths
+
+
+def test_precise_rule_solves_only_its_rhs_with_one_pivoted_lu():
+    lhs = np.array([[0., 3., 1., 0.], [1., 0., 0., 0.], [0., 0., 5., 2.], [0., 0., 0., 1.]])
+    rhs = np.arange(1., 13.).reshape(4, 3)
+    a = np.column_stack((lhs[:, :2], np.zeros((4, 2))))
+    b = np.column_stack((rhs[:, :2], -lhs[:, 2:]))
+    paths = RegimePaths((a, b, a, b, rhs[:, 2]), (np.zeros((2, 2)), np.eye(2), -1.),
+                        (np.zeros(2), np.ones(2), np.zeros(2)), np.zeros((2, 2), dtype=bool))
+    ctx, _ = paths._precise_rules(0, 0)
+    with (
+        patch.object(ctx, "LU_decomp", wraps=ctx.LU_decomp) as factor,
+        patch.object(ctx, "U_solve", wraps=ctx.U_solve) as solve,
+    ):
+        _, rules = paths._precise_rules(0, 1)
+        paths._precise_rules(0, 1)  # Cached regime.
+    residual = ctx.matrix(lhs.tolist()) * rules[0, 1][0] - ctx.matrix(rhs.tolist())
+    assert ctx.mnorm(residual, "inf") < 100 * ctx.eps
+    assert factor.call_count == 1
+    assert solve.call_count == rhs.shape[1]
 
 
 def test_banded_regime_with_higher_leads_and_lags_matches_200_digits():
